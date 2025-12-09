@@ -1,0 +1,147 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+<title>Spell Caster 3D</title>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<style>
+  body{margin:0;overflow:hidden;background:#000;font-family:monospace;color:#fff}
+  canvas{display:block;position:absolute;top:0;left:0}
+  #ui{position:absolute;top:10px;left:10px;z-index:10;pointer-events:none;color:#0ff;font-size:20px;text-shadow:1px 1px 0 #000}
+  #g-layer{z-index:20;touch-action:none}
+  #menu{position:absolute;top:50%;left:50%;transform:translate(-50%,-50%);z-index:30;background:#000c;padding:20px;border:2px solid #0ff;text-align:center}
+  button{padding:10px;background:#d0f;border:none;color:#fff;font-weight:bold;cursor:pointer;margin-top:10px}
+  .r{color:#f00} .b{color:#00f}
+</style>
+</head>
+<body>
+<div id="ui">SCORE: <span id="s">0</span> | HP: <span id="h" class="r">100</span>% | MANA: <span id="m" class="b">100</span></div>
+<div id="menu"><h1>ARCANE FPS</h1><p>WASD to Move | Arrows/QE to Turn<br>Draw: | (Bolt), — (Wind), O (Fire)</p><button onclick="start()">PLAY</button></div>
+<canvas id="w-layer"></canvas><canvas id="g-layer"></canvas>
+<script>
+let scene,cam,ren,isPlay=0,sc=0,hp=100,mn=100,pts=[],isDraw=0,objs=[],projs=[],parts=[],k={};
+const gc=document.getElementById('g-layer'), ctx=gc.getContext('2d');
+// Colors: Lightning(Yellow), Wind(Mint), Fire(Red-Org), Boss(Purple)
+const GEO={e:new THREE.BoxGeometry(1.5,1.5,1.5),l:new THREE.CylinderGeometry(.2,.2,4),w:new THREE.BoxGeometry(6,.5,2),f:new THREE.SphereGeometry(1),p:new THREE.BoxGeometry(.3,.3,.3),b:new THREE.BoxGeometry(4,4,4)};
+const MAT={e:new THREE.MeshPhongMaterial({color:0xf00}),l:new THREE.MeshBasicMaterial({color:0xffd700}),w:new THREE.MeshBasicMaterial({color:0x00ffaa,transparent:true,opacity:.6}),f:new THREE.MeshBasicMaterial({color:0xff4500}),b:new THREE.MeshPhongMaterial({color:0x9900ff})};
+GEO.l.rotateX(1.57);
+
+function init(){
+  scene=new THREE.Scene(); scene.fog=new THREE.FogExp2(0x050510,0.02);
+  cam=new THREE.PerspectiveCamera(75,innerWidth/innerHeight,.1,1e3); cam.position.set(0,2,10);
+  ren=new THREE.WebGLRenderer({canvas:document.getElementById('w-layer')}); ren.setSize(innerWidth,innerHeight);
+  scene.add(new THREE.AmbientLight(0x404040), new THREE.PointLight(0xffffff,1,100).translateY(10), new THREE.GridHelper(200,50,0x4444ff,0x111122));
+  window.onresize=()=>{cam.aspect=innerWidth/innerHeight;cam.updateProjectionMatrix();ren.setSize(innerWidth,innerHeight);gc.width=innerWidth;gc.height=innerHeight;};
+  window.onresize(); animate();
+}
+
+onkeydown=e=>k[e.key.toLowerCase()]=1; onkeyup=e=>k[e.key.toLowerCase()]=0;
+const evs=['mousedown','mousemove','mouseup','touchstart','touchmove','touchend'];
+evs.forEach(e=>gc.addEventListener(e,inp));
+
+function inp(e){
+  if(!isPlay)return; let t=e.touches?e.touches[0]:e, type=e.type;
+  if(type.includes('down')){ isDraw=1; pts=[{x:t.clientX,y:t.clientY}]; ctx.clearRect(0,0,gc.width,gc.height); }
+  else if(type.includes('move') && isDraw){
+    pts.push({x:t.clientX,y:t.clientY});
+    ctx.strokeStyle="#0ff"; ctx.lineWidth=4; ctx.beginPath();
+    ctx.moveTo(pts[pts.length-2].x,pts[pts.length-2].y); ctx.lineTo(t.clientX,t.clientY); ctx.stroke();
+  } else if(type.includes('up')){ isDraw=0; ctx.clearRect(0,0,gc.width,gc.height); check(); }
+}
+
+function check(){
+  if(pts.length<5)return;
+  let xs=pts.map(p=>p.x), ys=pts.map(p=>p.y), w=Math.max(...xs)-Math.min(...xs), h=Math.max(...ys)-Math.min(...ys), r=w/h;
+  cast(r<.5?'l':r>2?'w':'f');
+}
+
+function fx(pos,c,n){
+  for(let i=0;i<n;i++){
+    let m=new THREE.Mesh(GEO.p,new THREE.MeshBasicMaterial({color:c.color}));
+    m.position.copy(pos);
+    parts.push({m,v:new THREE.Vector3((Math.random()-.5),(Math.random()-.5),(Math.random()-.5))});
+    scene.add(m);
+  }
+}
+
+function cast(t){
+  let cost = t=='l'?15:t=='w'?25:40;
+  if(mn < cost) return; // No Mana
+  mn -= cost; document.getElementById('m').innerText=Math.floor(mn);
+  
+  let m=new THREE.Mesh(GEO[t],MAT[t]); 
+  m.position.copy(cam.position); m.position.y-=0.5;
+  m.quaternion.copy(cam.quaternion);
+  let v=new THREE.Vector3(0,0,-1).applyQuaternion(cam.quaternion).multiplyScalar(t=='l'?2:t=='w'?0.8:1.2);
+  projs.push({m,t,v,l:100,dmg:t=='l'?1:t=='w'?0.5:3}); scene.add(m); fx(m.position,MAT[t],5);
+}
+
+function spawn(isBoss=false){
+  if(!isPlay)return;
+  let m=new THREE.Mesh(isBoss?GEO.b:GEO.e, isBoss?MAT.b:MAT.e); 
+  let a=Math.random()*6.28, d=40+Math.random()*10;
+  m.position.set(cam.position.x+Math.cos(a)*d, 1.5+(isBoss?2:0), cam.position.z+Math.sin(a)*d); // Spawn relative to player
+  m.userData={hp:isBoss?20:1, boss:isBoss}; scene.add(m); objs.push(m);
+  let next = isBoss ? 5000 : Math.max(400, 2000 - sc*10); // Harder over time
+  setTimeout(()=>spawn(sc>0 && sc%100==0 && Math.random()<.3), next);
+}
+
+function animate(){
+  requestAnimationFrame(animate); 
+  if(isPlay){
+    // Mana Regen
+    if(mn<100){mn+=0.2; document.getElementById('m').innerText=Math.floor(mn);}
+    
+    // FPS Move & Look
+    let s=0.3, r=0.03; 
+    if(k['w'])cam.translateZ(-s); if(k['s'])cam.translateZ(s); 
+    if(k['a'])cam.translateX(-s); if(k['d'])cam.translateX(s);
+    if(k['arrowleft']||k['q'])cam.rotation.y+=r; if(k['arrowright']||k['e'])cam.rotation.y-=r;
+    cam.position.y=2;
+    
+    // Spells
+    projs.forEach((p,i)=>{
+      p.m.position.add(p.v); p.l--; if(Math.random()>.5) fx(p.m.position,MAT[p.t],1);
+      let hit=objs.findIndex(e=>new THREE.Box3().setFromObject(p.m).intersectsBox(new THREE.Box3().setFromObject(e)));
+      if(hit>-1){
+        let e=objs[hit]; fx(e.position,MAT[p.t],10);
+        e.userData.hp -= p.dmg;
+        if(e.userData.hp<=0){
+          scene.remove(e); objs.splice(hit,1); 
+          sc+=e.userData.boss?50:10; document.getElementById('s').innerText=sc;
+        }
+        if(p.t!='w'){scene.remove(p.m); projs.splice(i,1); p.l=0;}
+      }
+      if(p.l<=0 && p.m.parent){scene.remove(p.m); projs.splice(i,1);}
+    });
+    
+    // Enemies
+    objs.forEach((e,i)=>{
+      e.lookAt(cam.position); e.translateZ(e.userData.boss?0.15:(0.1+sc*0.0005)); 
+      if(e.position.distanceTo(cam.position)<3){
+        hp-=e.userData.boss?30:10; document.getElementById('h').innerText=hp; 
+        if(!e.userData.boss){scene.remove(e); objs.splice(i,1);} // Boss doesn't die on touch
+        else { e.translateZ(-5); } // Boss knocks back
+        fx(cam.position,MAT.e,20);
+        if(hp<=0){isPlay=0; document.getElementById('menu').style.display='block';}
+      }
+    });
+
+    parts.forEach((p,i)=>{
+      p.m.position.add(p.v); p.m.scale.multiplyScalar(.9);
+      if(p.m.scale.x<.1){scene.remove(p.m);parts.splice(i,1)}
+    });
+  }
+  ren.render(scene,cam);
+}
+
+function start(){
+  document.getElementById('menu').style.display='none'; isPlay=1; sc=0; hp=100; mn=100;
+  objs.forEach(e=>scene.remove(e)); projs.forEach(p=>scene.remove(p.m)); parts.forEach(p=>scene.remove(p.m));
+  objs=[]; projs=[]; parts=[];
+  document.getElementById('s').innerText=0; document.getElementById('h').innerText=100; spawn();
+}
+init();
+</script>
+</body>
+</html>
